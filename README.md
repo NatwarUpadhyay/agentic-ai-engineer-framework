@@ -60,6 +60,27 @@ This repo distills both into one hands-on platform.
 
 ---
 
+## ✅ Tests and Docker
+
+[![CI](https://github.com/NatwarUpadhyay/agentic-ai-engineer-framework/actions/workflows/ci.yml/badge.svg)](https://github.com/NatwarUpadhyay/agentic-ai-engineer-framework/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+```bash
+pip install pytest requests python-dotenv
+PYTHONPATH=. pytest tests -q      # 6 tests: ZIP parser, content safety, checklist
+```
+
+The tests cover the pure parts: `parse_zip` (file count, language stats, preview
+cap, bad and oversized input), `analyze_content_safety` without credentials,
+and the Responsible AI checklist.
+
+Docker (Gradio on port 7860):
+
+```bash
+docker build -t agentic-framework .
+docker run -p 7860:7860 --env-file .env agentic-framework
+```
+
 ## 🚀 Quick Start
 
 ```bash
