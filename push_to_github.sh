@@ -9,7 +9,7 @@ set -e
 REPO_URL="https://github.com/NatwarUpadhyay/agentic-ai-engineer-framework.git"
 
 echo "🔍 Verifying no API keys leaked..."
-if grep -r "sk-or-v1-fe884d" --include="*.py" --include="*.md" --include="*.txt" --include=".env.example" . 2>/dev/null; then
+if grep -rE "sk-or-v1-[A-Za-z0-9]{20,}" --include="*.py" --include="*.md" --include="*.txt" --include=".env.example" --exclude=".env" --exclude-dir=.git . 2>/dev/null; then
   echo "❌ API key found in tracked files! Aborting."
   exit 1
 fi

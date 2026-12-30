@@ -22,7 +22,7 @@
 > - ❌ No Ollama install
 > - ❌ No NVIDIA GPU required
 > - ❌ No 64GB RAM needed
-> - ✅ Just Python + an OpenRouter API key (already pre-configured)
+> - ✅ Just Python + your own OpenRouter API key (no key ships with this repo)
 > - ✅ Works on MacBook, Windows laptop, Linux VM — anything
 >
 > All LLM inference runs on **OpenRouter's cloud** using **Qwen3-VL-235B-Thinking** —
@@ -67,12 +67,13 @@ This repo distills both into one hands-on platform.
 
 ```bash
 pip install pytest requests python-dotenv
-PYTHONPATH=. pytest tests -q      # 6 tests: ZIP parser, content safety, checklist
+PYTHONPATH=. pytest tests -q      # 9 tests: ZIP parser, content safety, checklist
 ```
 
 The tests cover the pure parts: `parse_zip` (file count, language stats, preview
-cap, bad and oversized input), `analyze_content_safety` without credentials,
-and the Responsible AI checklist.
+cap, bad and oversized input), `analyze_content_safety` with and without
+credentials, the missing-key guard, the Responsible AI checklist, and a check
+that `.env.example` contains only a placeholder key.
 
 Docker (Gradio on port 7860):
 
@@ -91,9 +92,9 @@ cd agentic-ai-engineer-framework
 # 2. Install (Python 3.11+ recommended)
 pip install -r requirements.txt
 
-# 3. Configure (OpenRouter is pre-configured — just copy the file)
+# 3. Configure (add your own OpenRouter API key — no key is included)
 cp .env.example .env
-# Optionally add your Azure keys for Azure AI services
+# Edit .env and set OPENROUTER_API_KEY. Optionally add Azure keys for Azure AI services.
 
 # 4. Run
 python app.py
@@ -102,7 +103,7 @@ python app.py
 # → http://localhost:7860
 ```
 
-> **That's it.** The core LLM features (Repo Analyzer, all agents, skill/CLAUDE.md generation) work immediately with the pre-configured OpenRouter key. Azure keys are optional — add them to unlock the Azure AI service tabs.
+> **That's it.** The core LLM features (Repo Analyzer, all agents, skill/CLAUDE.md generation) work as soon as you add your own OpenRouter key. Azure keys are optional — add them to unlock the Azure AI service tabs.
 
 ---
 
@@ -288,7 +289,7 @@ agentic-ai-engineer-framework/
 ## 🔑 Environment Variables
 
 ```bash
-# Required for LLM features (pre-configured — works out of the box)
+# Required for LLM features (bring your own key; no key ships with the repo)
 OPENROUTER_API_KEY=sk-or-v1-...
 OPENROUTER_MODEL=qwen/qwen3-vl-235b-a22b-thinking
 

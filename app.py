@@ -8,7 +8,7 @@ Main Gradio application entry point.
 
 Usage:
     pip install -r requirements.txt
-    cp .env.example .env        # fill in your keys (OpenRouter pre-configured)
+    cp .env.example .env        # fill in your own OpenRouter and optional Azure keys
     python app.py
 """
 

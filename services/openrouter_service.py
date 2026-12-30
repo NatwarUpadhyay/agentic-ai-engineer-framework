@@ -22,10 +22,15 @@ APP_HEADERS = {
 }
 
 
+def _api_key() -> str:
+    """Read the key at call time so .env loaded after import still works."""
+    return os.getenv("OPENROUTER_API_KEY", OPENROUTER_API_KEY)
+
+
 def _headers() -> dict:
     return {
         **APP_HEADERS,
-        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Authorization": f"Bearer {_api_key()}",
         "Content-Type": "application/json",
     }
 
@@ -41,15 +46,20 @@ def chat(
     Send a chat completion request to OpenRouter.
     Works with any model on OpenRouter — defaults to Qwen3-VL-235B-Thinking.
     """
+    if not _api_key():
+        return {
+            "error": "OPENROUTER_API_KEY is not set. Add your own key to .env or the environment."
+        }
+    base_url = os.getenv("OPENROUTER_BASE_URL", OPENROUTER_BASE_URL)
     payload = {
-        "model": model or DEFAULT_MODEL,
+        "model": model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL),
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
     try:
         resp = requests.post(
-            f"{OPENROUTER_BASE_URL}/chat/completions",
+            f"{base_url}/chat/completions",
             headers=_headers(),
             json=payload,
             timeout=120,
@@ -60,7 +70,7 @@ def chat(
         usage   = data.get("usage", {})
         return {
             "content": content,
-            "model":   data.get("model", model or DEFAULT_MODEL),
+            "model":   data.get("model", model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)),
             "usage": {
                 "prompt_tokens":     usage.get("prompt_tokens", 0),
                 "completion_tokens": usage.get("completion_tokens", 0),

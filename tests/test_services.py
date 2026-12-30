@@ -64,3 +64,46 @@ def test_responsible_ai_checklist_has_required_sections():
     checklist = get_responsible_ai_checklist()
     for section in ("Security", "Fairness & Safety", "Transparency"):
         assert checklist[section]
+
+
+def test_content_safety_with_mocked_credentials(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "categoriesAnalysis": [
+                    {"category": "Hate", "severity": 0},
+                    {"category": "Violence", "severity": 4},
+                ]
+            }
+
+    monkeypatch.setenv("AZURE_CONTENT_SAFETY_ENDPOINT", "https://example.test")
+    monkeypatch.setenv("AZURE_CONTENT_SAFETY_KEY", "test-key")
+    monkeypatch.setattr(
+        "services.content_safety_service.requests.post",
+        lambda *args, **kwargs: FakeResponse(),
+    )
+    result = analyze_content_safety("hello")
+    assert result["overall_assessment"] == "⚠️ Potentially Harmful"
+    assert result["categories"]["Hate"]["severity_label"] == "Safe"
+    assert result["categories"]["Violence"]["severity_label"] == "Medium"
+
+
+def test_openrouter_without_key_returns_error(monkeypatch):
+    from services import openrouter_service
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(openrouter_service, "OPENROUTER_API_KEY", "")
+    result = openrouter_service.chat([{"role": "user", "content": "hi"}])
+    assert "OPENROUTER_API_KEY" in result["error"]
+
+
+def test_env_example_has_no_real_api_key():
+    import re
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
+    assert "sk-or-v1-your_openrouter_key_here" in text
+    assert not re.search(r"sk-or-v1-[A-Za-z0-9]{20,}", text)
