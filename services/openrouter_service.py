@@ -9,7 +9,7 @@ No NVIDIA GPU, no Ollama install, no heavy local setup needed.
 """
 
 import os
-import json
+import time
 import requests
 
 OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
@@ -35,6 +35,31 @@ def _headers() -> dict:
     }
 
 
+RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
+def _retry_settings() -> tuple[int, float]:
+    """Attempts and base delay for transient OpenRouter errors."""
+    try:
+        attempts = max(1, int(os.getenv("OPENROUTER_MAX_ATTEMPTS", "3")))
+    except ValueError:
+        attempts = 3
+    try:
+        delay = max(0.0, float(os.getenv("OPENROUTER_RETRY_BASE_DELAY", "0.5")))
+    except ValueError:
+        delay = 0.5
+    return attempts, delay
+
+
+def _error_from_response(resp, fallback: str) -> str:
+    try:
+        detail = resp.json()
+        message = detail.get("error", {}).get("message", fallback)
+    except Exception:
+        message = fallback
+    return f"HTTP {resp.status_code}: {message}"
+
+
 def chat(
     messages: list[dict],
     model: str = None,
@@ -45,6 +70,8 @@ def chat(
     """
     Send a chat completion request to OpenRouter.
     Works with any model on OpenRouter — defaults to Qwen3-VL-235B-Thinking.
+    Retries transient HTTP errors (429 and 5xx) and reports a malformed
+    response shape as an error instead of raising.
     """
     if not _api_key():
         return {
@@ -57,34 +84,51 @@ def chat(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
-    try:
-        resp = requests.post(
-            f"{base_url}/chat/completions",
-            headers=_headers(),
-            json=payload,
-            timeout=120,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        content = data["choices"][0]["message"]["content"]
-        usage   = data.get("usage", {})
-        return {
-            "content": content,
-            "model":   data.get("model", model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)),
-            "usage": {
-                "prompt_tokens":     usage.get("prompt_tokens", 0),
-                "completion_tokens": usage.get("completion_tokens", 0),
-                "total_tokens":      usage.get("total_tokens", 0),
-            },
-        }
-    except requests.HTTPError as e:
+    attempts, base_delay = _retry_settings()
+    last_error = "OpenRouter request failed"
+    for attempt in range(1, attempts + 1):
+        resp = None
         try:
-            detail = resp.json()
-        except Exception:
-            detail = {}
-        return {"error": f"HTTP {resp.status_code}: {detail.get('error', {}).get('message', str(e))}"}
-    except Exception as e:
-        return {"error": str(e)}
+            resp = requests.post(
+                f"{base_url}/chat/completions",
+                headers=_headers(),
+                json=payload,
+                timeout=120,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            choices = data.get("choices")
+            if not isinstance(choices, list) or not choices:
+                return {"error": "Unexpected OpenRouter response shape: no choices"}
+            message = choices[0].get("message") if isinstance(choices[0], dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(content, str):
+                return {"error": "Unexpected OpenRouter response shape: no text content"}
+            usage = data.get("usage", {})
+            return {
+                "content": content,
+                "model": data.get("model", model or os.getenv("OPENROUTER_MODEL", DEFAULT_MODEL)),
+                "usage": {
+                    "prompt_tokens": usage.get("prompt_tokens", 0),
+                    "completion_tokens": usage.get("completion_tokens", 0),
+                    "total_tokens": usage.get("total_tokens", 0),
+                },
+            }
+        except requests.HTTPError as e:
+            last_error = _error_from_response(resp, str(e))
+            if resp is not None and resp.status_code in RETRY_STATUS and attempt < attempts:
+                time.sleep(base_delay * attempt)
+                continue
+            return {"error": last_error}
+        except requests.RequestException as e:
+            last_error = str(e)
+            if attempt < attempts:
+                time.sleep(base_delay * attempt)
+                continue
+            return {"error": last_error}
+        except Exception as e:
+            return {"error": str(e)}
+    return {"error": last_error}
 
 
 def simple_prompt(prompt: str, system: str = "", model: str = None, max_tokens: int = 4096) -> str:

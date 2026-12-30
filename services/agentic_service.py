@@ -20,6 +20,7 @@ This module covers the full agentic lifecycle:
 
 import os
 import json
+import re
 import uuid
 from datetime import datetime
 from typing import Any
@@ -56,39 +57,75 @@ def _llm(messages: list, temperature: float = 0.4, max_tokens: int = 2048,
 # ─────────────────────────────────────────────
 
 MEMORY_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "agent_memory.json")
+MAX_MEMORY_FACTS = 200
 
 
-def _load_memory() -> dict:
-    os.makedirs(os.path.dirname(MEMORY_FILE), exist_ok=True)
-    if os.path.exists(MEMORY_FILE):
-        with open(MEMORY_FILE, "r") as f:
+def _load_memory(memory_path: str | None = None) -> dict:
+    path = memory_path or MEMORY_FILE
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        with open(path, "r") as f:
             return json.load(f)
     return {"sessions": [], "facts": [], "skills_learned": []}
 
 
-def _save_memory(memory: dict):
-    os.makedirs(os.path.dirname(MEMORY_FILE), exist_ok=True)
-    with open(MEMORY_FILE, "w") as f:
+def _save_memory(memory: dict, memory_path: str | None = None):
+    path = memory_path or MEMORY_FILE
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
         json.dump(memory, f, indent=2)
 
 
-def add_memory_fact(fact: str, source: str = "user") -> dict:
-    """Persist a fact to the agent's long-term memory store."""
-    memory = _load_memory()
+def add_memory_fact(fact: str, source: str = "user", memory_path: str | None = None) -> dict:
+    """Persist a fact once; duplicates are reported and the store is capped."""
+    text = (fact or "").strip()
+    if not text:
+        return {"status": "❌ Empty fact was not stored", "entry": None, "duplicate": False}
+    memory = _load_memory(memory_path)
+    normalized = " ".join(text.lower().split())
+    for existing in memory["facts"]:
+        if " ".join(str(existing.get("fact", "")).lower().split()) == normalized:
+            return {"status": "✅ Fact already stored", "entry": existing, "duplicate": True}
     entry = {
         "id": str(uuid.uuid4())[:8],
-        "fact": fact,
+        "fact": text,
         "source": source,
         "timestamp": datetime.utcnow().isoformat(),
     }
     memory["facts"].append(entry)
-    _save_memory(memory)
-    return {"status": "✅ Fact stored in agent memory", "entry": entry}
+    evicted = max(0, len(memory["facts"]) - MAX_MEMORY_FACTS)
+    if evicted:
+        memory["facts"] = memory["facts"][-MAX_MEMORY_FACTS:]
+    _save_memory(memory, memory_path)
+    return {"status": "✅ Fact stored in agent memory", "entry": entry, "duplicate": False,
+            "evicted": evicted}
 
 
-def retrieve_memory(query: str = "") -> dict:
+def delete_memory_fact(fact_id: str, memory_path: str | None = None) -> dict:
+    """Remove one stored fact by id."""
+    memory = _load_memory(memory_path)
+    kept = [row for row in memory["facts"] if row.get("id") != fact_id]
+    if len(kept) == len(memory["facts"]):
+        return {"status": "Fact not found", "deleted": False}
+    memory["facts"] = kept
+    _save_memory(memory, memory_path)
+    return {"status": "🗑️ Fact deleted", "deleted": True}
+
+
+def memory_stats(memory_path: str | None = None) -> dict:
+    """Small summary of what the local memory file holds."""
+    memory = _load_memory(memory_path)
+    return {
+        "facts": len(memory.get("facts", [])),
+        "sessions": len(memory.get("sessions", [])),
+        "skills_learned": len(memory.get("skills_learned", [])),
+        "cap_facts": MAX_MEMORY_FACTS,
+    }
+
+
+def retrieve_memory(query: str = "", memory_path: str | None = None) -> dict:
     """Retrieve all facts from agent memory, optionally filtered by keyword."""
-    memory = _load_memory()
+    memory = _load_memory(memory_path)
     facts = memory.get("facts", [])
     if query:
         facts = [f for f in facts if query.lower() in f["fact"].lower()]
@@ -100,8 +137,8 @@ def retrieve_memory(query: str = "") -> dict:
     }
 
 
-def clear_memory() -> dict:
-    _save_memory({"sessions": [], "facts": [], "skills_learned": []})
+def clear_memory(memory_path: str | None = None) -> dict:
+    _save_memory({"sessions": [], "facts": [], "skills_learned": []}, memory_path)
     return {"status": "🗑️ Agent memory cleared."}
 
 
@@ -421,9 +458,29 @@ def run_multi_agent_pipeline(task: str, selected_agents: list[str] = None) -> di
 # PLANNER AGENT — Goal decomposition + task graph
 # ─────────────────────────────────────────────
 
+def parse_plan_json(raw: str) -> dict:
+    """Strip think blocks and fences, then parse a JSON object; else keep raw text."""
+    text = re.sub(r"<think>.*?</think>", "", raw or "", flags=re.DOTALL).strip()
+    if text.startswith("```"):
+        text = "\n".join(
+            line for line in text.splitlines() if not line.strip().startswith("```")
+        ).strip()
+    candidates = [text]
+    match = re.search(r"\{[\s\S]+\}", text)
+    if match and match.group(0) != text:
+        candidates.append(match.group(0))
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return {"raw": text}
+
+
 def run_planner_agent(goal: str) -> dict:
     """Planner Agent — decomposes a goal into a structured JSON task plan via OpenRouter."""
-    import re as _re
     system_prompt = """You are an expert AI Planner Agent.
 Decompose the given goal into a structured task plan.
 Return ONLY valid JSON with this structure:
@@ -441,16 +498,7 @@ Return ONLY valid JSON with this structure:
     if "error" in result:
         return {"error": result["error"]}
 
-    raw = result["content"].strip()
-    raw = _re.sub(r"<think>.*?</think>", "", raw, flags=_re.DOTALL).strip()
-    if raw.startswith("```"):
-        raw = "\n".join(l for l in raw.split("\n") if not l.strip().startswith("```")).strip()
-    try:
-        plan = json.loads(raw)
-    except json.JSONDecodeError:
-        m = _re.search(r"\{[\s\S]+\}", raw)
-        plan = json.loads(m.group()) if m else {"raw": raw}
-
+    plan = parse_plan_json(result["content"])
     return {"status": "✅ Plan generated", "plan": plan,
             "tokens_used": result.get("usage", {}).get("total_tokens", "?")}
 

@@ -22,6 +22,7 @@ import pathlib
 from typing import Optional
 
 from services.openrouter_service import chat, simple_prompt, DEFAULT_MODEL
+from services.security_service import scan_for_secrets
 
 
 # ── File type classification ────────────────────────────────────────────────
@@ -46,6 +47,19 @@ MAX_FILE_PREVIEW = 3_000   # chars per file sent to LLM
 MAX_FILES_INLINE = 25      # max files to send full content for
 MAX_ZIP_SIZE_MB  = 50
 
+BINARY_EXTS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".pdf",
+    ".zip", ".gz", ".tgz", ".tar", ".7z", ".exe", ".dll", ".so", ".dylib",
+    ".class", ".jar", ".pyc", ".woff", ".woff2", ".ttf", ".eot", ".mp3", ".mp4",
+    ".mov", ".wav", ".avi", ".sqlite", ".db",
+}
+
+ENTRY_CANDIDATES = [
+    "README.md", "readme.md", "CLAUDE.md", "package.json", "pyproject.toml",
+    "requirements.txt", "main.py", "app.py", "Dockerfile", "docker-compose.yml",
+    "bicep/main.bicep", "infra/main.tf",
+]
+
 
 # ── ZIP parsing ─────────────────────────────────────────────────────────────
 
@@ -68,6 +82,8 @@ def parse_zip(zip_bytes: bytes) -> dict:
     key_files    = {}   # filename → content (for important files)
     inline_count = 0
     total_files  = 0
+    skipped_unsafe = 0
+    skipped_binary = 0
 
     # Priority files to read fully regardless of count
     priority_names = {
@@ -86,8 +102,16 @@ def parse_zip(zip_bytes: bytes) -> dict:
         if name.endswith("/"):
             continue
 
-        total_files += 1
+        # Skip unsafe names (absolute, parent traversal, drive letters).
+        if name.startswith("/") or ".." in parts or (parts and ":" in parts[0]):
+            skipped_unsafe += 1
+            continue
         ext  = pathlib.PurePosixPath(name).suffix.lower()
+        if ext in BINARY_EXTS:
+            skipped_binary += 1
+            continue
+
+        total_files += 1
         lang = LANG_MAP.get(ext, "Other")
         lang_counts[lang] = lang_counts.get(lang, 0) + 1
 
@@ -111,6 +135,38 @@ def parse_zip(zip_bytes: bytes) -> dict:
         "language_stats": lang_counts,
         "key_files": key_files,
         "files_previewed": inline_count,
+        "skipped_unsafe": skipped_unsafe,
+        "skipped_binary": skipped_binary,
+        "secrets": scan_for_secrets(key_files),
+    }
+
+
+def summarize_zip(parsed: dict) -> dict:
+    """Return language shares, top folders, and entry files for a parsed ZIP."""
+    tree = parsed.get("file_tree") or []
+    total = parsed.get("total_files") or 0
+    share = []
+    if total:
+        for lang, count in sorted((parsed.get("language_stats") or {}).items(),
+                                  key=lambda kv: (-kv[1], kv[0])):
+            share.append({"language": lang, "files": count,
+                          "percent": round(count * 100.0 / total, 1)})
+    folders: dict[str, int] = {}
+    for name in tree:
+        parts = str(name).split("/")
+        key = parts[0] if len(parts) > 1 else "(root)"
+        folders[key] = folders.get(key, 0) + 1
+    top_folders = [
+        {"folder": name, "files": count}
+        for name, count in sorted(folders.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    ]
+    tree_set = set(tree)
+    entry_points = [name for name in ENTRY_CANDIDATES if name in tree_set]
+    return {
+        "total_files": total,
+        "language_share": share,
+        "top_folders": top_folders,
+        "entry_points": entry_points,
     }
 
 
@@ -239,6 +295,8 @@ Return ONLY the JSON object. No markdown, no explanation."""
         else:
             analysis = {"raw_response": raw}
 
+    from services.architecture_service import build_architecture_mermaid
+
     return {
         "status": "✅ Analysis complete",
         "repo_stats": {
@@ -246,6 +304,9 @@ Return ONLY the JSON object. No markdown, no explanation."""
             "language_stats": parsed["language_stats"],
             "files_previewed": parsed["files_previewed"],
         },
+        "summary": summarize_zip(parsed),
+        "architecture_mermaid": build_architecture_mermaid(parsed),
+        "secrets_found": len(parsed.get("secrets") or []),
         "analysis": analysis,
         "tokens_used": result.get("usage", {}).get("total_tokens", "?"),
         "model_used": result.get("model", DEFAULT_MODEL),

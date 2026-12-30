@@ -46,6 +46,8 @@ This repo distills both into one hands-on platform.
 | Feature | Description |
 |---|---|
 | **🔍 ZIP Repo Analyzer** | Upload any project ZIP → AI identifies missing skills, files to create, and prioritized next actions |
+| **🧭 Architecture Map** | Deterministic Mermaid diagram of a ZIP's top folders, languages, and entry files, plus a structure summary |
+| **🔐 Local Secret Scan and PII Redaction** | Masks likely keys and tokens found in previews; detects and redacts emails, phones, and Luhn-valid card numbers |
 | **⚡ ReAct Agent** | Reason → Tool call → Observe loop with 6 built-in tools + persistent memory |
 | **🏭 Multi-Agent Pipeline** | ChatDev 2.0-style: Architect → Developer → QA → DevOps specialist agents |
 | **🗺️ Planner Agent** | Decompose any goal into phased task plans with Azure service mappings |
@@ -67,13 +69,17 @@ This repo distills both into one hands-on platform.
 
 ```bash
 pip install pytest requests python-dotenv
-PYTHONPATH=. pytest tests -q      # 9 tests: ZIP parser, content safety, checklist
+PYTHONPATH=. pytest tests -q      # 27 tests: parsers, architecture map, secrets, PII, memory, retries
 ```
 
 The tests cover the pure parts: `parse_zip` (file count, language stats, preview
-cap, bad and oversized input), `analyze_content_safety` with and without
-credentials, the missing-key guard, the Responsible AI checklist, and a check
-that `.env.example` contains only a placeholder key.
+cap, unsafe paths, binaries, bad and oversized input), the Mermaid architecture
+diagram, secret masking, PII detect and redact, memory dedupe and cap, the
+planner JSON parser, OpenRouter retry and response-shape guards,
+`analyze_content_safety` with and without credentials, the missing-key guard,
+the Responsible AI checklist, and a check that `.env.example` contains only a
+placeholder key. No test calls OpenRouter or Azure. The high-level design is in
+[`docs/architecture.md`](docs/architecture.md).
 
 Docker (Gradio on port 7860):
 
